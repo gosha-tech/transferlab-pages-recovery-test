@@ -1,0 +1,56 @@
+name: TransferLab recovery API evidence
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/recovery-evidence.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  inspect:
+    if: github.repository == 'gosha-tech/transferlab-pages-recovery-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read the exact GitHub timestamps used by recovery
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime
+          import json
+          import os
+          from pathlib import Path
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          receipt = json.loads(Path('data/refresh_status.json').read_bytes())
+          assert receipt['run_id'] == 50508352544 and receipt['run_attempt'] == 1
+          url = 'https://api.github.com/repos/gosha-tech/transferlab-pages-recovery-test/actions/runs/50508352544/attempts/1'
+          headers = {'User-Agent': 'TransferLab recovery test', 'Accept': 'application/vnd.github+json',
+                     'X-GitHub-Api-Version': '2022-11-28', 'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN']}
+
+          def get(path):
+              with build_opener(NoRedirect()).open(Request(url + path, headers=headers), timeout=18) as response:
+                  return json.load(response)
+
+          run = get('')
+          jobs = get('/jobs?per_page=100')['jobs']
+          verified = datetime.fromisoformat(receipt['as_of'])
+          relevant = {'Seal the validated Pages payload', 'Persist the complete verified data update', 'Publish site'}
+          steps = [{**{key: step[key] for key in ('name', 'conclusion', 'completed_at')},
+                    'job': job['name'], 'job_conclusion': job['conclusion'],
+                    'completed_at_gte_receipt': datetime.fromisoformat(step['completed_at'].replace('Z', '+00:00')) >= verified}
+                   for job in jobs for step in job.get('steps', ()) if step['name'] in relevant]
+          print(json.dumps({'receipt_as_of': receipt['as_of'], 'run': {k: run[k] for k in ('id', 'run_attempt', 'head_branch', 'path', 'conclusion')},
+                            'steps': steps}, sort_keys=True))
+          PY
