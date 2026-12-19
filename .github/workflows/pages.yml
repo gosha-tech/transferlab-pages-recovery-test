@@ -1,10 +1,12 @@
 name: TransferLab Pages recovery test
+run-name: ${{ github.event_name == 'schedule' && format('Scheduled Pages recovery ({0})', github.event.schedule) || 'Prepare verified archive and simulate Pages failure' }}
 
 on:
   push:
     branches: [main]
-    paths: [.github/workflows/pages.yml, recovery_lab.py]
-  workflow_dispatch:
+    paths: [.github/workflows/pages.yml]
+  schedule:
+    - cron: '7,17,27,37,47,57 17,18,19,20 19 12 *'
 
 permissions:
   contents: read
@@ -15,12 +17,23 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'gosha-tech/transferlab-pages-recovery-test' && github.event_name == 'push'
+    needs: [scheduled-receipt, restore]
+    if: >-
+      !cancelled() && github.repository == 'gosha-tech/transferlab-pages-recovery-test' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || needs.scheduled-receipt.result == 'success') &&
+      needs.scheduled-receipt.outputs.mode != 'skip' &&
+      needs.restore.result != 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
       contents: write
     steps:
+      - name: Reject an unexpected plan to import or rebuild during the schedule test
+        if: github.event_name == 'schedule'
+        run: |
+          echo "::error::Expected schedule to restore or skip. Test stopped before any new import."
+          exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -60,7 +73,7 @@ jobs:
           git push origin HEAD:refs/heads/main
 
   scheduled-receipt:
-    if: github.repository == 'gosha-tech/transferlab-pages-recovery-test' && github.event_name == 'workflow_dispatch'
+    if: github.repository == 'gosha-tech/transferlab-pages-recovery-test' && github.ref == 'refs/heads/main' && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -82,7 +95,76 @@ jobs:
         id: receipt
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python -B recovery_lab.py select
+        run: |
+          python -B - <<'PY'
+          from datetime import datetime, timezone
+          from hashlib import sha256
+          import json
+          import os
+          from pathlib import Path
+          import sys
+          from urllib.request import Request, build_opener
+
+          import recovery_lab as lab
+
+          assert os.environ['GITHUB_REPOSITORY'] == lab.LAB
+          assert os.environ['GITHUB_REF'] == 'refs/heads/main'
+          assert os.environ['GITHUB_EVENT_NAME'] == 'schedule'
+          schedule = lab.read_json(Path(os.environ['GITHUB_EVENT_PATH']))['schedule']
+          assert schedule == '7,17,27,37,47,57 17,18,19,20 19 12 *'
+          sys.path.insert(0, str(lab.subject_directory() / 'scripts'))
+          from api_football import NoRedirect
+          import verify_current_sync as planner
+
+          planner.ROOT = lab.ROOT
+          planner.PUBLIC_RECEIPT = lab.SITE_URL + lab.RECEIPT
+          planner.ACTIONS_API = f'https://api.github.com/repos/{lab.LAB}/actions'
+          receipt = lab.read_json(lab.ROOT / lab.RECEIPT)
+          assert (receipt['run_id'], receipt['run_attempt']) != lab.ORIGINAL_RUN
+          now = datetime.now(timezone.utc)
+          assert now.astimezone(planner.MOSCOW).date().isoformat() == '2026-12-19'
+          planner.check_scheduled_run()
+          outputs = dict(line.split('=', 1) for line in Path(os.environ['GITHUB_OUTPUT']).read_text().splitlines())
+          mode = outputs['mode']
+          origin = (receipt['run_id'], receipt['run_attempt'])
+          run_id = int(os.environ['GITHUB_RUN_ID'])
+          details = {
+              'event': os.environ['GITHUB_EVENT_NAME'], 'cron_utc': schedule, 'mode': mode,
+              'run_id': run_id, 'attempt': int(os.environ['GITHUB_RUN_ATTEMPT']),
+              'head_sha': os.environ['GITHUB_SHA'], 'pr_code_sha': lab.PR_SHA,
+              'moscow_time': now.astimezone(planner.MOSCOW).isoformat(),
+              'origin_run': origin[0], 'origin_attempt': origin[1],
+              'origin_receipt_as_of': receipt['as_of'], 'publication': receipt['publication'],
+          }
+          if mode == 'restore':
+              assert (int(outputs['origin_run']), int(outputs['origin_attempt'])) == origin
+          elif mode == 'skip':
+              def read_public(filename):
+                  address = f'{lab.SITE_URL}{filename}?schedule_evidence={run_id}'
+                  with build_opener(NoRedirect()).open(Request(address, headers={'Cache-Control': 'no-cache'}), timeout=15) as response:
+                      body = response.read(262145)
+                  assert len(body) <= 262144
+                  return body
+
+              public = json.loads(read_public(lab.RECEIPT))
+              manifest = sha256(read_public(lab.MANIFEST)).hexdigest()
+              restored_run, restored_attempt = public['run_id'], public['run_attempt']
+              published = planner.published_release(public, receipt, manifest, now, planner.github_actions_json)
+              assert published is not None and published.astimezone(planner.MOSCOW).date() == now.astimezone(planner.MOSCOW).date()
+              restored = planner.github_actions_json(f'runs/{restored_run}/attempts/{restored_attempt}')
+              assert restored['event'] == 'schedule' and restored_run not in (origin[0], run_id)
+              assert public == planner.recovery_receipt(receipt, restored_run, restored_attempt)
+              details.update(restored_run=restored_run, restored_attempt=restored_attempt,
+                             manifest_sha256=manifest, published_moscow=published.astimezone(planner.MOSCOW).isoformat())
+          lab.write_json(lab.ROOT / 'schedule-proof.json', details)
+          print('SCHEDULE_PROOF ' + json.dumps(details, sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: schedule-proof
+          path: schedule-proof.json
+          if-no-files-found: error
+          retention-days: 30
 
   restore:
     needs: scheduled-receipt
@@ -163,7 +245,9 @@ jobs:
 
   verify-live:
     needs: [restore, deploy]
-    if: github.event_name == 'workflow_dispatch' && needs.restore.result == 'success' && needs.deploy.result == 'success'
+    if: >-
+      !cancelled() && github.event_name == 'schedule' &&
+      needs.restore.result == 'success' && needs.deploy.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     permissions:
