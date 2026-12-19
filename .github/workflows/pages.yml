@@ -1,0 +1,194 @@
+name: TransferLab Pages recovery test
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/pages.yml, recovery_lab.py]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: transferlab-pages-recovery-test
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'gosha-tech/transferlab-pages-recovery-test' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate the isolated fixture and its provider evidence
+        run: python -B recovery_lab.py prepare
+      - name: Seal the validated Pages payload
+        run: python -B recovery_lab.py seal
+      - name: Save the validated Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          name: github-pages-${{ github.run_attempt }}
+          path: _site
+          retention-days: 7
+      - name: Record the original tar and file SHA-256 hashes
+        run: python -B recovery_lab.py record
+      - name: Save a different, valid Pages artifact for the rejection test
+        uses: actions/upload-pages-artifact@v3
+        with:
+          name: foreign-pages-${{ github.run_attempt }}
+          path: _foreign
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: origin-proof-${{ github.run_attempt }}
+          path: proof/origin.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Persist the complete verified data update
+        run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$(git rev-parse HEAD)"
+          python -B recovery_lab.py persist
+          git add -- data/asa_mls.json data/refresh_status.json
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m 'Save verified synthetic receipt [skip ci]'
+          git push origin HEAD:refs/heads/main
+
+  scheduled-receipt:
+    if: github.repository == 'gosha-tech/transferlab-pages-recovery-test' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.receipt.outputs.mode }}
+      origin_run: ${{ steps.receipt.outputs.origin_run }}
+      origin_attempt: ${{ steps.receipt.outputs.origin_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Select recovery or fresh import
+        id: receipt
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -B recovery_lab.py select
+
+  restore:
+    needs: scheduled-receipt
+    if: needs.scheduled-receipt.outputs.mode == 'restore'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages-${{ needs.scheduled-receipt.outputs.origin_attempt }}
+          run-id: ${{ needs.scheduled-receipt.outputs.origin_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/previous-pages
+      - uses: actions/download-artifact@v4
+        with:
+          name: foreign-pages-${{ needs.scheduled-receipt.outputs.origin_attempt }}
+          run-id: ${{ needs.scheduled-receipt.outputs.origin_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/foreign-pages
+      - uses: actions/download-artifact@v4
+        with:
+          name: origin-proof-${{ needs.scheduled-receipt.outputs.origin_attempt }}
+          run-id: ${{ needs.scheduled-receipt.outputs.origin_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/origin-proof
+      - name: Verify the saved Pages artifact
+        env:
+          ORIGIN_RUN: ${{ needs.scheduled-receipt.outputs.origin_run }}
+          ORIGIN_ATTEMPT: ${{ needs.scheduled-receipt.outputs.origin_attempt }}
+        run: python -B recovery_lab.py recover
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          name: github-pages-${{ github.run_attempt }}
+          path: _site
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: restored-proof
+          path: restored-proof/recovery.json
+          if-no-files-found: error
+          retention-days: 14
+
+  deploy:
+    if: >-
+      !cancelled() && github.repository == 'gosha-tech/transferlab-pages-recovery-test' &&
+      github.ref == 'refs/heads/main' &&
+      (needs.build.result == 'success' || needs.restore.result == 'success')
+    needs: [build, restore]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - name: Publish site
+        id: deployment
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ github.event_name == 'push' && 'intentional-missing-artifact' || format('github-pages-{0}', github.run_attempt) }}
+
+  verify-live:
+    needs: [restore, deploy]
+    if: github.event_name == 'workflow_dispatch' && needs.restore.result == 'success' && needs.deploy.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: restored-proof
+          path: restored-proof
+      - name: Compare every served file with both artifacts and authenticate the deployment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LAB_DEPLOYED_URL: ${{ needs.deploy.outputs.page_url }}
+        run: python -B recovery_lab.py verify-live
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pages-recovery-report
+          path: live-proof/report.json
+          if-no-files-found: error
+          retention-days: 30
