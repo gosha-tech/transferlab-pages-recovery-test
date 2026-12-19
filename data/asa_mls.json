@@ -1,0 +1,32 @@
+{
+  "current_year": "2026",
+  "schema_version": 1,
+  "seasons": {
+    "2026": {
+      "fixture_catalog": {
+        "synthetic-fixture": [
+          "2026-12-19T16:01:40.346576+00:00",
+          "2026-12-19T16:01:40.346576+00:00"
+        ]
+      },
+      "fixture_revision": "a33447240c77d9ca2df65e3d13d034742ff3f2140464488528cfa774e11a8f0a",
+      "fixtures": 1,
+      "fixtures_with_player_rows": 1,
+      "observed_fixture_ids": [
+        "synthetic-fixture"
+      ],
+      "players": {
+        "synthetic-player": {
+          "last_match_date": "2026-12-19",
+          "stats": {
+            "assists": 0,
+            "goals": 1,
+            "matches": 1,
+            "minutes": 90
+          }
+        }
+      }
+    }
+  },
+  "updated_at": "2026-12-19T16:01:40.346576+00:00"
+}
