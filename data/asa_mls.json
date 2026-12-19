@@ -5,11 +5,11 @@
     "2026": {
       "fixture_catalog": {
         "synthetic-fixture": [
-          "2026-12-19T16:01:40.346576+00:00",
-          "2026-12-19T16:01:40.346576+00:00"
+          "2026-12-19T17:03:48.031696+00:00",
+          "2026-12-19T17:03:48.031696+00:00"
         ]
       },
-      "fixture_revision": "a33447240c77d9ca2df65e3d13d034742ff3f2140464488528cfa774e11a8f0a",
+      "fixture_revision": "c0891ea7a86025f899825677214cb10dc4f22fa53d956bd58979e78d7d7ab86b",
       "fixtures": 1,
       "fixtures_with_player_rows": 1,
       "observed_fixture_ids": [
@@ -28,5 +28,5 @@
       }
     }
   },
-  "updated_at": "2026-12-19T16:01:40.346576+00:00"
+  "updated_at": "2026-12-19T17:03:48.031696+00:00"
 }
