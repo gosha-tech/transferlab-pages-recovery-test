@@ -18,7 +18,9 @@ from urllib.parse import quote
 from urllib.request import Request, build_opener
 
 
-PR_SHA = 'b3f0d97e2815ec28a73b680017a890698f7727de'
+PR_SHA = 'b51706afec2d455c1ee1aa95f4cf79872428f7b1'
+ORIGINAL_PR_SHA = 'b3f0d97e2815ec28a73b680017a890698f7727de'
+ORIGINAL_RUN = (50508352544, 1)
 LAB = 'gosha-tech/transferlab-pages-recovery-test'
 SITE_URL = 'https://gosha-tech.github.io/transferlab-pages-recovery-test/'
 SOURCE = 'https://github.com/gosha-tech/transferlab.git'
@@ -221,7 +223,8 @@ def recover(subject, release):
     destination = (int(os.environ['GITHUB_RUN_ID']), int(os.environ['GITHUB_RUN_ATTEMPT']))
     assert destination[0] != origin[0]
     assert (proof['origin_run'], proof['origin_attempt']) == origin
-    assert proof['subject_commit'] == PR_SHA and proof['publication'] == receipt['publication']
+    expected_build_commit = ORIGINAL_PR_SHA if origin == ORIGINAL_RUN else PR_SHA
+    assert proof['subject_commit'] == expected_build_commit and proof['publication'] == receipt['publication']
     assert proof['archive_sha256'] == file_sha(archive)
     assert proof['original_file_sha256'] == package_hashes(archive)
 
@@ -255,7 +258,8 @@ def recover(subject, release):
     before = proof['original_file_sha256']
     assert checks.keys() == before.keys()
     assert {name for name in checks if checks[name] != before[name]} == {RECEIPT}
-    output = {**proof, 'restored_file_sha256': checks, 'recovery_run': destination[0],
+    output = {**proof, 'recovery_code_commit': PR_SHA, 'restored_file_sha256': checks,
+              'recovery_run': destination[0],
               'recovery_attempt': destination[1], 'expected_recovery_receipt': recovered,
               'rejected_artifacts': rejected, 'synthetic_snapshot_sha256': inputs_before}
     write_json(ROOT / 'restored-proof/recovery.json', output)
