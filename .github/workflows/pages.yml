@@ -6,7 +6,8 @@ on:
     branches: [main]
     paths: [.github/workflows/pages.yml]
   schedule:
-    - cron: '7,17,27,37,47,57 17,18,19,20 19 12 *'
+    - cron: '7,37 9-18 20 12 *'
+    - cron: '22,52 9-18 20 12 *'
 
 permissions:
   contents: read
@@ -111,7 +112,7 @@ jobs:
           assert os.environ['GITHUB_REF'] == 'refs/heads/main'
           assert os.environ['GITHUB_EVENT_NAME'] == 'schedule'
           schedule = lab.read_json(Path(os.environ['GITHUB_EVENT_PATH']))['schedule']
-          assert schedule == '7,17,27,37,47,57 17,18,19,20 19 12 *'
+          assert schedule in ('7,37 9-18 20 12 *', '22,52 9-18 20 12 *')
           sys.path.insert(0, str(lab.subject_directory() / 'scripts'))
           from api_football import NoRedirect
           import verify_current_sync as planner
@@ -122,7 +123,7 @@ jobs:
           receipt = lab.read_json(lab.ROOT / lab.RECEIPT)
           assert (receipt['run_id'], receipt['run_attempt']) != lab.ORIGINAL_RUN
           now = datetime.now(timezone.utc)
-          assert now.astimezone(planner.MOSCOW).date().isoformat() == '2026-12-19'
+          assert now.astimezone(planner.MOSCOW).date().isoformat() == '2026-12-20'
           planner.check_scheduled_run()
           outputs = dict(line.split('=', 1) for line in Path(os.environ['GITHUB_OUTPUT']).read_text().splitlines())
           mode = outputs['mode']
