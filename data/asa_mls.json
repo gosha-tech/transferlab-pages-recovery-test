@@ -5,11 +5,11 @@
     "2026": {
       "fixture_catalog": {
         "synthetic-fixture": [
-          "2026-12-19T17:03:48.031696+00:00",
-          "2026-12-19T17:03:48.031696+00:00"
+          "2026-12-20T08:54:49.335419+00:00",
+          "2026-12-20T08:54:49.335419+00:00"
         ]
       },
-      "fixture_revision": "c0891ea7a86025f899825677214cb10dc4f22fa53d956bd58979e78d7d7ab86b",
+      "fixture_revision": "e6bbbfea28e05b3a614b3ef8efd6956baaf91ae124182cb5fc4219f3e9d83564",
       "fixtures": 1,
       "fixtures_with_player_rows": 1,
       "observed_fixture_ids": [
@@ -17,7 +17,7 @@
       ],
       "players": {
         "synthetic-player": {
-          "last_match_date": "2026-12-19",
+          "last_match_date": "2026-12-20",
           "stats": {
             "assists": 0,
             "goals": 1,
@@ -28,5 +28,5 @@
       }
     }
   },
-  "updated_at": "2026-12-19T17:03:48.031696+00:00"
+  "updated_at": "2026-12-20T08:54:49.335419+00:00"
 }
